@@ -1,0 +1,273 @@
+services:
+  postgres:
+    profiles: ["sql"]
+    # 关系型主库：通用业务数据、事务、复杂 SQL
+    image: ${POSTGRES_IMAGE:-postgres:15}
+    container_name: shared-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-root}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-admin@123!}
+      POSTGRES_DB: ${POSTGRES_DB:-app}
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-15432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - shared-net
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-app} -d ${POSTGRES_DB:-app}",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  pgvector:
+    profiles: ["vector-lite"]
+    # 向量增强 Postgres：中小规模语义检索/RAG，与关系数据联查
+    image: ${PGVECTOR_IMAGE:-pgvector/pgvector:pg16}
+    container_name: shared-pgvector
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${PGVECTOR_USER:-root}
+      POSTGRES_PASSWORD: ${PGVECTOR_PASSWORD:-admin@123!}
+      POSTGRES_DB: ${PGVECTOR_DB:-vector}
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "127.0.0.1:${PGVECTOR_HOST_PORT:-25432}:5432"
+    volumes:
+      - pgvector_data:/var/lib/postgresql/data
+    networks:
+      - shared-net
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${PGVECTOR_USER:-root} -d ${PGVECTOR_DB:-vector}",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  mysql:
+    profiles: ["sql"]
+    # 关系型主库（MySQL 生态）：兼容既有应用与驱动
+    image: ${MYSQL_IMAGE:-mysql:8.0}
+    container_name: shared-mysql
+    restart: unless-stopped
+    command: ["--default-authentication-plugin=mysql_native_password"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-admin@123!}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-app}
+      MYSQL_USER: ${MYSQL_USER:-app}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-admin@123!}
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "127.0.0.1:${MYSQL_HOST_PORT:-13306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - shared-net
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "mysqladmin",
+          "ping",
+          "-h",
+          "127.0.0.1",
+          "-uroot",
+          "-p${MYSQL_ROOT_PASSWORD:-admin@123!}",
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 8
+
+  mongo:
+    profiles: ["nosql"]
+    # 文档数据库：半结构化 JSON/BSON 数据存储
+    image: ${MONGO_IMAGE:-mongo:6}
+    container_name: shared-mongo
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "127.0.0.1:${MONGO_HOST_PORT:-17017}:27017"
+    volumes:
+      - mongo_data:/data/db
+      - mongo_configdb_data:/data/configdb
+    networks:
+      - shared-net
+
+  valkey:
+    profiles: ["cache"]
+    # 内存缓存/KV：缓存、会话、限流、排行榜
+    image: ${VALKEY_IMAGE:-valkey/valkey:8}
+    container_name: shared-valkey
+    restart: unless-stopped
+    command: ["valkey-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${VALKEY_HOST_PORT:-16379}:6379"
+    volumes:
+      - valkey_data:/data
+    networks:
+      - shared-net
+
+  minio:
+    profiles: ["object"]
+    # 对象存储（S3 兼容）：文件、图片、模型与备份
+    image: ${MINIO_IMAGE:-minio/minio:RELEASE.2024-12-18T13-15-44Z}
+    container_name: shared-minio
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-root}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-admin@123!}
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "127.0.0.1:${MINIO_API_HOST_PORT:-19000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_HOST_PORT:-19001}:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - shared-net
+
+  # postgis:
+  #   profiles: ["gis"]
+  #   # 地理空间数据库：经纬度、范围、距离等 GIS 查询
+  #   image: ${POSTGIS_IMAGE:-postgis/postgis:16-3.4}
+  #   container_name: shared-postgis
+  #   restart: unless-stopped
+  #   environment:
+  #     POSTGRES_USER: ${POSTGIS_USER:-root}
+  #     POSTGRES_PASSWORD: ${POSTGIS_PASSWORD:-admin@123!}
+  #     POSTGRES_DB: ${POSTGIS_DB:-geo}
+  #     TZ: ${TZ:-Asia/Shanghai}
+  #   ports:
+  #     - "127.0.0.1:${POSTGIS_HOST_PORT:-15433}:5432"
+  #   volumes:
+  #     - postgis_data:/var/lib/postgresql/data
+  #   networks:
+  #     - shared-net
+  #   healthcheck:
+  #     test:
+  #       [
+  #         "CMD-SHELL",
+  #         "pg_isready -U ${POSTGIS_USER:-app} -d ${POSTGIS_DB:-geo}",
+  #       ]
+  #     interval: 15s
+  #     timeout: 5s
+  #     retries: 5
+
+  milvus-etcd:
+    profiles: ["vector-milvus"]
+    # Milvus 依赖组件：元数据存储（etcd）
+    image: ${MILVUS_ETCD_IMAGE:-quay.io/coreos/etcd:v3.5.25}
+    container_name: shared-milvus-etcd
+    restart: unless-stopped
+    command:
+      - etcd
+      - --advertise-client-urls=http://shared-milvus-etcd:2379
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --data-dir=/etcd
+    ports:
+      - "127.0.0.1:${MILVUS_ETCD_HOST_PORT:-22379}:2379"
+    volumes:
+      - milvus_etcd_data:/etcd
+    networks:
+      - shared-net
+
+  milvus-minio:
+    profiles: ["vector-milvus"]
+    # Milvus 依赖组件：对象存储（MinIO）
+    image: ${MILVUS_MINIO_IMAGE:-minio/minio:RELEASE.2024-12-18T13-15-44Z}
+    container_name: shared-milvus-minio
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MILVUS_MINIO_USER:-root}
+      MINIO_ROOT_PASSWORD: ${MILVUS_MINIO_PASSWORD:-admin@123!}
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "127.0.0.1:${MILVUS_MINIO_API_HOST_PORT:-29000}:9000"
+      - "127.0.0.1:${MILVUS_MINIO_CONSOLE_HOST_PORT:-29001}:9001"
+    volumes:
+      - milvus_minio_data:/data
+    networks:
+      - shared-net
+
+  milvus:
+    profiles: ["vector-milvus"]
+    # 专用向量数据库：大规模向量检索与 ANN 查询
+    image: ${MILVUS_IMAGE:-milvusdb/milvus:v2.6.11}
+    container_name: shared-milvus
+    restart: unless-stopped
+    command: ["milvus", "run", "standalone"]
+    environment:
+      ETCD_ENDPOINTS: shared-milvus-etcd:2379
+      MINIO_ADDRESS: shared-milvus-minio:9000
+      TZ: ${TZ:-Asia/Shanghai}
+    depends_on:
+      - milvus-etcd
+      - milvus-minio
+    ports:
+      - "127.0.0.1:${MILVUS_GRPC_HOST_PORT:-29530}:19530"
+      - "127.0.0.1:${MILVUS_HTTP_HOST_PORT:-29091}:9091"
+    volumes:
+      - milvus_data:/var/lib/milvus
+    networks:
+      - shared-net
+
+  elasticsearch:
+    profiles: ["search"]
+    # 搜索分析引擎：全文检索、聚合分析、日志检索
+    image: ${ELASTIC_IMAGE:-elasticsearch:8.11.3}
+    container_name: shared-elasticsearch
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: ${ES_JAVA_OPTS:--Xms1g -Xmx1g}
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "127.0.0.1:${ELASTIC_HTTP_HOST_PORT:-19200}:9200"
+      - "127.0.0.1:${ELASTIC_TRANSPORT_HOST_PORT:-19300}:9300"
+    volumes:
+      - elastic_data:/usr/share/elasticsearch/data
+    networks:
+      - shared-net
+
+volumes:
+  postgres_data:
+    name: ${POSTGRES_VOLUME:-shared_postgres_data}
+  pgvector_data:
+    name: ${PGVECTOR_VOLUME:-shared_pgvector_data}
+  mysql_data:
+    name: ${MYSQL_VOLUME:-shared_mysql_data}
+  mongo_data:
+    name: ${MONGO_VOLUME:-shared_mongo_data}
+  mongo_configdb_data:
+    name: ${MONGO_CONFIGDB_VOLUME:-shared_mongo_configdb_data}
+  valkey_data:
+    name: ${VALKEY_VOLUME:-shared_valkey_data}
+  minio_data:
+    name: ${MINIO_VOLUME:-shared_minio_data}
+  # postgis_data:
+  #   name: ${POSTGIS_VOLUME:-shared_postgis_data}
+  milvus_etcd_data:
+    name: ${MILVUS_ETCD_VOLUME:-shared_milvus_etcd_data}
+  milvus_minio_data:
+    name: ${MILVUS_MINIO_VOLUME:-shared_milvus_minio_data}
+  milvus_data:
+    name: ${MILVUS_VOLUME:-shared_milvus_data}
+  elastic_data:
+    name: ${ELASTIC_VOLUME:-shared_elastic_data}
+
+networks:
+  shared-net:
+    name: ${SHARED_NETWORK:-shared-net}
+    driver: bridge
